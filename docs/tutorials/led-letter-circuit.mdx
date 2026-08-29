@@ -1,0 +1,189 @@
+---
+title: 'Draw Any Letter with LEDs'
+description: 'Render capital letters as LED grids with computed PCB and schematic layout'
+icon: 'code'
+---
+
+## Overview
+
+In this tutorial we'll build a reusable `LedLetter` component that draws any
+capital letter (A–Z) out of SMD LEDs. Each lit cell of a 5×7 glyph gets one
+0603 red LED in series with one 0402 current-limiting resistor, and every
+position is **computed from the glyph grid** — the same math lays out both the
+PCB and the schematic, so the letter is readable in both views.
+
+Usage is a single line:
+
+```tsx
+<LedLetter letter="A" power="net.power" gnd="net.gnd" />
+```
+
+## The Glyph Bitmap
+
+We start with a hard-coded 5×7 bitmap font — one string per row, `1` meaning
+"place an LED here". This is the classic dot-matrix letter shape you already
+know from displays:
+
+```tsx
+const GLYPHS: Record<string, string[]> = {
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+  // ... C through Z
+}
+```
+
+## The Layout Math
+
+Every lit cell at `(row, col)` maps to a board position with simple grid
+arithmetic. With a pitch of 2.5mm between LED centers and the glyph centered
+on the origin:
+
+```tsx
+const pcbX = originX + (col - 2) * pitch // col 0..4 -> -2..2 (times pitch)
+const pcbY = originY + (3 - row) * pitch // row 0..6 -> +3..-3 (times pitch)
+```
+
+`row 0` is the top of the glyph, so we subtract it from the middle row (3) to
+flip the Y axis — PCB Y grows upward. We feed the same numbers to `schX`/`schY`
+so the schematic shows the letter too. The series resistor sits half a pitch
+above its LED, keeping every cell visually paired.
+
+## The Component
+
+Create `lib/LedLetter.tsx` in your project:
+
+```tsx
+const GLYPHS: Record<string, string[]> = {
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+  G: ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
+  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+  I: ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+  J: ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  Q: ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+  W: ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+  X: ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+  Z: ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+}
+
+export const LedLetter = ({
+  letter,
+  power = "net.power",
+  gnd = "net.gnd",
+  pitch = 2.5,
+  originX = 0,
+  originY = 0,
+  resistance = "220",
+}: {
+  letter: string
+  power?: string
+  gnd?: string
+  pitch?: number
+  originX?: number
+  originY?: number
+  resistance?: string
+}) => {
+  const glyph = GLYPHS[letter.toUpperCase()]
+  if (!glyph) {
+    throw new Error(`LedLetter: unsupported letter "${letter}"`)
+  }
+
+  const cells: Array<{ row: number; col: number }> = []
+  glyph.forEach((bits, row) => {
+    bits.split("").forEach((bit, col) => {
+      if (bit === "1") cells.push({ row, col })
+    })
+  })
+
+  const tag = letter.toUpperCase()
+  return (
+    <>
+      {cells.map(({ row, col }, i) => {
+        const id = `${tag}_${String(i).padStart(2, "0")}`
+        const pcbX = originX + (col - 2) * pitch
+        const pcbY = originY + (3 - row) * pitch
+        return (
+          <group key={id}>
+            <led
+              name={`led_${id}`}
+              footprint="0603"
+              color="red"
+              pcbX={pcbX}
+              pcbY={pcbY}
+              schX={(col - 2) * pitch}
+              schY={(3 - row) * pitch}
+              pos={power}
+            />
+            <resistor
+              name={`res_${id}`}
+              footprint="0402"
+              resistance={resistance}
+              pcbX={pcbX}
+              pcbY={pcbY + pitch / 2}
+              schX={(col - 2) * pitch}
+              schY={(3 - row) * pitch + 1.2}
+              neg={gnd}
+            />
+            <trace from={`.led_${id} > .neg`} to={`.res_${id} > .pos`} />
+          </group>
+        )
+      })}
+    </>
+  )
+}
+```
+
+## Using It
+
+Drop it on a board and add power/ground sources. Two letters side by side is
+just two calls with different `originX`:
+
+```tsx
+import { LedLetter } from "lib/LedLetter"
+
+export default () => (
+  <board width="40mm" height="25mm">
+    <LedLetter letter="O" power="net.power" gnd="net.gnd" originX={-8} />
+    <LedLetter letter="K" power="net.power" gnd="net.gnd" originX={8} />
+  </board>
+)
+```
+
+Run `tsci dev` and you'll see both the PCB (LEDs in letter shapes with their
+resistor pairs) and the schematic (the same letter shapes drawn with symbols).
+
+## Choosing the Resistor
+
+Each branch is an LED in series with a resistor from `power` to `gnd`. For a
+red 0603 LED (forward voltage ≈ 2V) on a 3.3V rail:
+
+```
+R = (Vsupply − Vf) / I = (3.3V − 2V) / 6mA ≈ 220Ω
+```
+
+The `resistance` prop lets you adjust for other rails or LED colors — for a
+blue LED (Vf ≈ 3V) on 5V, `resistance="330"` gives about 6mA.
+
+## Going Further
+
+- **Scale** the whole letter with `pitch` — 2.5mm fits 0603 LEDs comfortably;
+  use 3mm+ for denser multi-row strings.
+- **Multi-line text** by stacking `LedLetter` calls with different `originY`.
+- **Animate** by gating each LED's `power` net with a switch or MCU pin — the
+  grid layout makes it easy to drive rows and columns like a real matrix.
